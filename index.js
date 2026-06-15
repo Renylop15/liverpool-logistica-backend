@@ -22,13 +22,17 @@ app.get('/health', (req, res) => {
 // 3. Webhook para recibir alertas de Geocercas de Samsara
 app.post('/api/samsara/geofence-alert', async (req, res) => {
     try {
-        // 1. Interceptar el "ping" de validación de Samsara
-        if (!req.body || !req.body.eventType) {
-            console.log('✅ Ping de validación de Samsara recibido y aceptado');
+        console.log('--- NUEVO WEBHOOK RECIBIDO DESDE SAMSARA ---');
+        console.log(JSON.stringify(req.body, null, 2)); // Esto imprimirá la estructura real
+
+        // 1. Interceptar el "ping" de validación inicial
+        if (!req.body || Object.keys(req.body).length === 0) {
+            console.log('✅ Ping vacío aceptado');
             return res.status(200).json({ success: true, message: 'Webhook validado' });
         }
 
-        // 2. Lógica normal si es un evento real de la camioneta
+        // DEJAMOS EL RESTO IGUAL POR AHORA PARA QUE NO FALLE, 
+        // AUNQUE SABEMOS QUE NO VA A ENCONTRAR ESTAS VARIABLES TODAVÍA
         const { vehicleId, geofenceName, eventType } = req.body; 
 
         if (eventType === 'entered') {
