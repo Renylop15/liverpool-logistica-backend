@@ -22,20 +22,41 @@ app.get('/health', (req, res) => {
 // 3. Webhook para recibir alertas de Geocercas de Samsara
 app.post('/api/samsara/geofence-alert', async (req, res) => {
     try {
-        console.log('--- NUEVO WEBHOOK RECIBIDO DESDE SAMSARA ---');
-        console.log(JSON.stringify(req.body, null, 2)); // Esto imprimirá la estructura real
-
-        // 1. Interceptar el "ping" de validación inicial
+        console.log('--- NUEVO WEBHOOK RECIBIDO ---');
+        
+        // 1. Interceptar el "ping"
         if (!req.body || Object.keys(req.body).length === 0) {
-            console.log('✅ Ping vacío aceptado');
-            return res.status(200).json({ success: true, message: 'Webhook validado' });
+            return res.status(200).json({ success: true, message: 'Ping aceptado' });
         }
 
-        // DEJAMOS EL RESTO IGUAL POR AHORA PARA QUE NO FALLE, 
-        // AUNQUE SABEMOS QUE NO VA A ENCONTRAR ESTAS VARIABLES TODAVÍA
-        const { vehicleId, geofenceName, eventType } = req.body; 
+        let vehicleId, geofenceName, tipoAccion;
 
-        if (eventType === 'entered') {
+        // 2. Extraer datos (Formato AlertIncident)
+        if (req.body.eventType === 'AlertIncident') {
+            const condition = req.body.data?.conditions?.[0];
+            const detalles = condition?.details?.geofenceEntry || condition?.details?.geofenceExit;
+            
+            vehicleId = detalles?.vehicle?.id?.toString();
+            geofenceName = detalles?.address?.name;
+            tipoAccion = condition?.details?.geofenceEntry ? 'entered' : 'exited';
+        } 
+        // Extraer datos (Formato Firehose / Eventos directos)
+        else {
+            vehicleId = req.body.data?.vehicle?.id?.toString(); 
+            geofenceName = req.body.data?.address?.name;
+            tipoAccion = req.body.eventType === 'GeofenceEntry' ? 'entered' : 'exited';
+        }
+
+        // 3. Validar extracción
+        if (!vehicleId || !geofenceName) {
+            console.log('Faltan datos de vehículo o geocerca, ignorando...');
+            return res.status(200).json({ success: true, message: 'Datos incompletos' });
+        }
+
+        console.log(`Unidad: ${vehicleId} | Acción: ${tipoAccion} | Lugar: ${geofenceName}`);
+
+        // 4. Lógica de Llegada
+        if (tipoAccion === 'entered') {
             const { data: parada } = await supabase.from('paradas').select('id').eq('nombre', geofenceName).single();
 
             if (parada) {
@@ -44,14 +65,19 @@ app.post('/api/samsara/geofence-alert', async (req, res) => {
                     parada_actual_id: parada.id,
                     hora_llegada: new Date().toISOString()
                 }).eq('id', vehicleId);
+                console.log('✅ Estado actualizado a: en_espera');
+            } else {
+                console.log(`⚠️ La parada "${geofenceName}" no existe en la BD.`);
             }
         } 
-        else if (eventType === 'exited') {
+        // 5. Lógica de Salida
+        else if (tipoAccion === 'exited') {
             await supabase.from('unidades').update({ 
                 estado: 'en_ruta',
                 parada_actual_id: null,
                 hora_llegada: null
             }).eq('id', vehicleId);
+            console.log('✅ Estado actualizado a: en_ruta');
         }
 
         res.status(200).json({ success: true });
