@@ -22,44 +22,39 @@ app.get('/health', (req, res) => {
 // 3. Webhook para recibir alertas de Geocercas de Samsara
 app.post('/api/samsara/geofence-alert', async (req, res) => {
     try {
-        // Samsara enviará datos como el ID del vehículo y si entró o salió de la zona
-        const { vehicleId, geofenceName, eventType } = req.body; 
-
-        console.log(`Alerta de Samsara: Vehículo ${vehicleId} ${eventType} la zona ${geofenceName}`);
-
-        // Ejemplo: Si la van entró a PANI, actualizamos su estado en Supabase
-        if (eventType === 'entered') {
-            
-            // Buscar el ID de la parada (PANI o QUAD) basado en el nombre de la geocerca
-            const { data: parada } = await supabase
-                .from('paradas')
-                .select('id')
-                .eq('nombre', geofenceName)
-                .single();
-
-            if (parada) {
-                // Actualizar la unidad: Ponerla "en_espera", asignarla a la parada y resetear pasajeros
-                const { error } = await supabase
-                    .from('unidades')
-                    .update({ 
-                        estado: 'en_espera',
-                        parada_actual_id: parada.id,
-                        pasajeros_contados: 0,
-                        hora_primer_pasajero: null
-                    })
-                    .eq('id', vehicleId);
-
-                if (error) throw error;
-                console.log(`Unidad ${vehicleId} actualizada y lista en ${geofenceName}`);
-            }
+        // 1. Interceptar el "ping" de validación de Samsara
+        if (!req.body || !req.body.eventType) {
+            console.log('✅ Ping de validación de Samsara recibido y aceptado');
+            return res.status(200).json({ success: true, message: 'Webhook validado' });
         }
 
-        // Responder rápido a Samsara para que no marque error de timeout
+        // 2. Lógica normal si es un evento real de la camioneta
+        const { vehicleId, geofenceName, eventType } = req.body; 
+
+        if (eventType === 'entered') {
+            const { data: parada } = await supabase.from('paradas').select('id').eq('nombre', geofenceName).single();
+
+            if (parada) {
+                await supabase.from('unidades').update({ 
+                    estado: 'en_espera',
+                    parada_actual_id: parada.id,
+                    hora_llegada: new Date().toISOString()
+                }).eq('id', vehicleId);
+            }
+        } 
+        else if (eventType === 'exited') {
+            await supabase.from('unidades').update({ 
+                estado: 'en_ruta',
+                parada_actual_id: null,
+                hora_llegada: null
+            }).eq('id', vehicleId);
+        }
+
         res.status(200).json({ success: true });
 
     } catch (error) {
-        console.error('Error procesando el webhook:', error);
-        res.status(500).json({ error: 'Error interno del servidor' });
+        console.error('Error en webhook:', error);
+        res.status(500).json({ error: 'Error interno' });
     }
 });
 // --- LÓGICA DE NEGOCIO: BLOQUE CONTINUO ---
